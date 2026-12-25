@@ -90,6 +90,7 @@
   .inapp-box{ background:var(--bg); color:var(--ink); border-radius:6px; padding:24px 22px 18px; max-width:340px; width:100%; text-align:center; }
   .inapp-box h4{ font-size:16px; font-weight:700; margin-bottom:10px; }
   .inapp-box p{ font-size:13.5px; line-height:1.65; color:var(--ink-soft); }
+  .inapp-box .inapp-hint{ margin-top:10px; font-size:12px; color:var(--ink-faint); }
   .inapp-box p b{ color:var(--ink); font-weight:600; }
   .inapp-actions{ display:flex; flex-direction:column; gap:8px; margin-top:18px; }
   .inapp-actions button{ font-family:inherit; font-size:14px; font-weight:600; padding:12px; border-radius:4px; border:1px solid var(--line); background:transparent; color:var(--ink); cursor:pointer; }
@@ -169,11 +170,11 @@
 
 <div class="inapp-bg" id="inappBg">
   <div class="inapp-box">
-    <h4>사파리(인터넷 앱)에서 받아 주세요</h4>
-    <p>카카오톡 같은 앱 안에서는 악보 저장이 막히는 경우가 많아요.<br>아래 버튼을 누르거나, 화면의 <b>⋯ 메뉴</b>에서 <b>'다른 브라우저로 열기'</b>를 눌러 주세요.</p>
+    <h4>기본 브라우저에서 받아 주세요</h4>
+    <p>카카오톡 같은 앱 안에서는 악보를 저장할 수 없어요.<br>아래 버튼을 누르면 휴대폰의 기본 브라우저에서 이 악보가 바로 열려요.</p>
+    <p class="inapp-hint">버튼이 안 되면 화면의 <b>⋯ 메뉴</b>에서 <b>'다른 브라우저로 열기'</b>를 눌러 주세요.</p>
     <div class="inapp-actions">
-      <button class="primary" id="inappOpen">사파리로 열기</button>
-      <button id="inappTry">그래도 여기서 받기</button>
+      <button class="primary" id="inappOpen">기본 브라우저로 열기</button>
       <button class="plain" id="inappClose">닫기</button>
     </div>
   </div>
@@ -278,7 +279,43 @@ const dlLabel=document.getElementById('dlLabel');
 const UA=navigator.userAgent;
 const IS_IOS=/iPad|iPhone|iPod/.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const IS_KAKAO=/KAKAOTALK/i.test(UA);
+const IS_ANDROID=/Android/i.test(UA);
 const IS_INAPP=IS_KAKAO||/NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|BAND\//i.test(UA);
+
+// 악보 PDF 받기: 한 번 받은 악보는 휴대폰에 저장해 두고 다음부터 바로 꺼냄
+const SCORE_CACHE='gaonvit-scores-v1';
+const scoreInflight={};
+function getScoreBuffer(file){
+  if(scoreInflight[file]) return scoreInflight[file];
+  const url=BASE_URL+file;
+  const pr=(async()=>{
+    let cache=null;
+    try{ if(window.caches) cache=await caches.open(SCORE_CACHE); }catch(e){}
+    if(cache){
+      try{
+        const hit=await cache.match(url);
+        if(hit){ refreshIfChanged(cache,url,hit.headers); return await hit.arrayBuffer(); }
+      }catch(e){}
+    }
+    const res=await fetch(url);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    if(cache){ try{ await cache.put(url,res.clone()); }catch(e){} }
+    return await res.arrayBuffer();
+  })();
+  scoreInflight[file]=pr;
+  pr.then(()=>{delete scoreInflight[file];},()=>{delete scoreInflight[file];});
+  return pr;
+}
+// 저장해 둔 악보가 사이트에서 바뀌었으면 몰래 새로 받아 둠 (다음에 열 때 반영)
+function refreshIfChanged(cache,url,old){
+  fetch(url,{method:'HEAD',cache:'no-store'}).then(r=>{
+    if(!r.ok) return;
+    const e1=old.get('etag'), e2=r.headers.get('etag');
+    const l1=old.get('last-modified'), l2=r.headers.get('last-modified');
+    const changed=(e1&&e2)?e1!==e2:(l1&&l2?l1!==l2:false);
+    if(changed) return fetch(url,{cache:'no-store'}).then(n=>{ if(n.ok) return cache.put(url,n); });
+  }).catch(()=>{});
+}
 
 let currentScore=null;   // {p, name, blob}
 let viewToken=0;
@@ -331,7 +368,7 @@ function blobDownload(cs){
 // 카카오톡 등 앱 안에서 열었을 때 안내
 const inappBg=document.getElementById('inappBg');
 function showInappNotice(cs){
-  document.getElementById('inappOpen').style.display=IS_KAKAO?'':'none';
+  document.getElementById('inappOpen').style.display=(IS_KAKAO||IS_ANDROID)?'':'none';
   inappBg.classList.add('show');
   inappBg._cs=cs;
   pushLayer('inapp');
@@ -342,11 +379,8 @@ function closeInappByUser(){ if(history.state&&history.state.layer==='inapp') hi
 document.getElementById('inappOpen').addEventListener('click',()=>{
   const cs=inappBg._cs;
   const url=location.origin+location.pathname+(cs?'?s='+encodeURIComponent(cs.p.id):'');
-  location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(url);
-});
-document.getElementById('inappTry').addEventListener('click',()=>{
-  closeInappByUser();
-  if(inappBg._cs) saveScore(inappBg._cs);
+  if(IS_KAKAO) location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(url);
+  else if(IS_ANDROID) location.href='intent://'+url.replace(/^https?:\/\//,'')+'#Intent;scheme=https;end';
 });
 document.getElementById('inappClose').addEventListener('click',closeInappByUser);
 inappBg.addEventListener('click',e=>{if(e.target===inappBg)closeInappByUser();});
@@ -404,9 +438,7 @@ async function openViewer(p){
   pushLayer('viewer');
   try{
     // PDF를 한 번 받아서 화면 표시와 저장에 같이 씀 (아이폰 공유 창이 바로 뜨도록 미리 준비)
-    const res=await fetch(BASE_URL+p.file);
-    if(!res.ok) throw new Error('HTTP '+res.status);
-    const buf=await res.arrayBuffer();
+    const buf=await getScoreBuffer(p.file);
     if(token!==viewToken) return;
     if(currentScore && currentScore.p===p){ currentScore.blob=new Blob([buf],{type:'application/pdf'}); markReady(); }
     const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
@@ -435,7 +467,13 @@ renderFeatured();
 renderService();
 render();
 
-// ?s=곡ID 로 들어오면 그 악보를 바로 엶 (카카오톡 → 사파리로 넘어올 때)
+// 이번 주 곡 악보는 사이트를 열자마자 미리 받아 둠
+(function(){
+  const fp=pieces.find(x=>x.id===FEATURED_ID);
+  if(fp && fp.file) setTimeout(()=>getScoreBuffer(fp.file).catch(()=>{}),400);
+})();
+
+// ?s=곡ID 로 들어오면 그 악보를 바로 엶 (카카오톡 → 기본 브라우저로 넘어올 때)
 (function(){
   const sid=new URLSearchParams(location.search).get('s');
   if(sid) history.replaceState(null,'',location.pathname);
