@@ -334,18 +334,22 @@ function showInappNotice(cs){
   document.getElementById('inappOpen').style.display=IS_KAKAO?'':'none';
   inappBg.classList.add('show');
   inappBg._cs=cs;
+  pushLayer('inapp');
 }
+function hideInapp(){ inappBg.classList.remove('show'); }
+// 버튼으로 닫을 때: 남겨 둔 기록이 있으면 뒤로 가기로 닫음(기록이 쌓이지 않게)
+function closeInappByUser(){ if(history.state&&history.state.layer==='inapp') history.back(); else hideInapp(); }
 document.getElementById('inappOpen').addEventListener('click',()=>{
   const cs=inappBg._cs;
   const url=location.origin+location.pathname+(cs?'?s='+encodeURIComponent(cs.p.id):'');
   location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(url);
 });
 document.getElementById('inappTry').addEventListener('click',()=>{
-  inappBg.classList.remove('show');
+  closeInappByUser();
   if(inappBg._cs) saveScore(inappBg._cs);
 });
-document.getElementById('inappClose').addEventListener('click',()=>inappBg.classList.remove('show'));
-inappBg.addEventListener('click',e=>{if(e.target===inappBg)inappBg.classList.remove('show');});
+document.getElementById('inappClose').addEventListener('click',closeInappByUser);
+inappBg.addEventListener('click',e=>{if(e.target===inappBg)closeInappByUser();});
 
 downloadScore.addEventListener('click',e=>{
   const cs=currentScore; if(!cs) return;
@@ -358,9 +362,23 @@ downloadScore.addEventListener('click',e=>{
   saveScore(cs);
 });
 
+// 갤럭시 등 뒤로가기: 팝업을 열 때 방문 기록을 한 칸 남겨 두고, 뒤로가기를 누르면 팝업만 닫음
+function pushLayer(name){
+  if(history.state&&history.state.layer===name) return;
+  history.pushState({layer:name},'',location.pathname);
+}
 function closeViewer(){ viewToken++; setDownload(null); viewerBg.classList.remove('show'); viewerBody.querySelectorAll('video').forEach(v=>v.pause()); viewerBody.innerHTML=''; }
-document.getElementById('closeViewer').addEventListener('click',closeViewer);
-viewerBg.addEventListener('click',e=>{if(e.target===viewerBg)closeViewer();});
+function closeViewerByUser(){
+  if(history.state&&history.state.layer==='inapp'){ hideInapp(); history.go(-2); return; }
+  if(history.state&&history.state.layer==='viewer') history.back(); else closeViewer();
+}
+window.addEventListener('popstate',()=>{
+  const layer=history.state&&history.state.layer;
+  if(inappBg.classList.contains('show') && layer!=='inapp') hideInapp();
+  if(viewerBg.classList.contains('show') && layer!=='viewer' && layer!=='inapp') closeViewer();
+});
+document.getElementById('closeViewer').addEventListener('click',closeViewerByUser);
+viewerBg.addEventListener('click',e=>{if(e.target===viewerBg)closeViewerByUser();});
 
 function openPractice(p,v){
   if(!v) return;
@@ -373,6 +391,7 @@ function openPractice(p,v){
   video.src=PRACTICE_URL+v.file; video.controls=true; video.playsInline=true; video.preload='metadata';
   viewerBody.appendChild(video);
   viewerBg.classList.add('show');
+  pushLayer('viewer');
 }
 
 async function openViewer(p){
@@ -382,6 +401,7 @@ async function openViewer(p){
   setDownload(p);
   viewerBody.innerHTML='<div class="loading-note">불러오는 중...</div>';
   viewerBg.classList.add('show');
+  pushLayer('viewer');
   try{
     // PDF를 한 번 받아서 화면 표시와 저장에 같이 씀 (아이폰 공유 창이 바로 뜨도록 미리 준비)
     const res=await fetch(BASE_URL+p.file);
@@ -418,6 +438,7 @@ render();
 // ?s=곡ID 로 들어오면 그 악보를 바로 엶 (카카오톡 → 사파리로 넘어올 때)
 (function(){
   const sid=new URLSearchParams(location.search).get('s');
+  if(sid) history.replaceState(null,'',location.pathname);
   const p=sid && pieces.find(x=>x.id===sid);
   if(p && p.file) openViewer(p);
 })();
