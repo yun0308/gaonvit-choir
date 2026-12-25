@@ -79,7 +79,26 @@
   .viewer-top{ display:flex; justify-content:space-between; align-items:center; padding:20px 24px; color:#faf8f4; }
   .viewer-top .title-block h3{ font-family:'Cormorant Garamond',serif; font-weight:600; font-size:21px; }
   .viewer-top .title-block p{ font-size:12px; color:rgba(250,248,244,0.55); margin-top:2px; }
-  .viewer-top button{ background:transparent; border:1px solid rgba(250,248,244,0.3); color:#faf8f4; padding:8px 16px; border-radius:999px; cursor:pointer; font-family:inherit; font-size:12px; font-weight:500; }
+  .viewer-top button, .viewer-top .dl-btn{ background:transparent; border:1px solid rgba(250,248,244,0.3); color:#faf8f4; padding:8px 16px; border-radius:999px; cursor:pointer; font-family:inherit; font-size:12px; font-weight:500; text-decoration:none; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+  .viewer-actions{ display:flex; gap:8px; flex:0 0 auto; margin-left:12px; }
+  .viewer-top .dl-btn{ border-color:var(--clay-solid); color:#f3dcc8; }
+  .viewer-top .dl-btn:hover{ background:rgba(187,138,102,0.18); }
+  .viewer-top .dl-btn[hidden]{ display:none; }
+
+  .inapp-bg{ position:fixed; inset:0; background:rgba(20,18,15,0.6); display:none; align-items:center; justify-content:center; z-index:80; padding:24px; }
+  .inapp-bg.show{ display:flex; }
+  .inapp-box{ background:var(--bg); color:var(--ink); border-radius:6px; padding:24px 22px 18px; max-width:340px; width:100%; text-align:center; }
+  .inapp-box h4{ font-size:16px; font-weight:700; margin-bottom:10px; }
+  .inapp-box p{ font-size:13.5px; line-height:1.65; color:var(--ink-soft); }
+  .inapp-box p b{ color:var(--ink); font-weight:600; }
+  .inapp-actions{ display:flex; flex-direction:column; gap:8px; margin-top:18px; }
+  .inapp-actions button{ font-family:inherit; font-size:14px; font-weight:600; padding:12px; border-radius:4px; border:1px solid var(--line); background:transparent; color:var(--ink); cursor:pointer; }
+  .inapp-actions button.primary{ background:var(--clay-solid); border-color:var(--clay-solid); color:#fff; }
+  .inapp-actions button.plain{ border:none; color:var(--ink-soft); font-weight:500; padding:8px; }
+
+  .toast{ position:fixed; left:50%; bottom:32px; transform:translateX(-50%) translateY(20px); background:rgba(43,42,38,0.92); color:#faf8f4; font-size:13px; padding:11px 18px; border-radius:999px; opacity:0; pointer-events:none; transition:opacity 0.2s, transform 0.2s; z-index:90; max-width:90vw; text-align:center; }
+  .toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+  @media(max-width:560px){ .viewer-top{ padding:16px 16px; } .viewer-top .title-block h3{ font-size:18px; } .viewer-top button, .viewer-top .dl-btn{ padding:7px 12px; } }
   .viewer-body{ flex:1; overflow:auto; display:flex; align-items:flex-start; justify-content:center; padding:10px 20px 40px; }
   .viewer-body canvas{ max-width:100%; box-shadow:0 20px 50px rgba(0,0,0,0.5); border-radius:4px; }
   .pdf-pages{ display:flex; flex-direction:column; gap:18px; align-items:center; }
@@ -140,10 +159,27 @@
       <h3 id="viewerTitle"></h3>
       <p id="viewerComposer"></p>
     </div>
-    <button id="closeViewer">닫기 ✕</button>
+    <div class="viewer-actions">
+      <a class="dl-btn" id="downloadScore" hidden><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg><span id="dlLabel">악보 받기</span></a>
+      <button id="closeViewer">닫기 ✕</button>
+    </div>
   </div>
   <div class="viewer-body" id="viewerBody"></div>
 </div>
+
+<div class="inapp-bg" id="inappBg">
+  <div class="inapp-box">
+    <h4>사파리(인터넷 앱)에서 받아 주세요</h4>
+    <p>카카오톡 같은 앱 안에서는 악보 저장이 막히는 경우가 많아요.<br>아래 버튼을 누르거나, 화면의 <b>⋯ 메뉴</b>에서 <b>'다른 브라우저로 열기'</b>를 눌러 주세요.</p>
+    <div class="inapp-actions">
+      <button class="primary" id="inappOpen">사파리로 열기</button>
+      <button id="inappTry">그래도 여기서 받기</button>
+      <button class="plain" id="inappClose">닫기</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
 
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -235,12 +271,101 @@ const viewerBg=document.getElementById('viewerBg');
 const viewerBody=document.getElementById('viewerBody');
 const viewerTitle=document.getElementById('viewerTitle');
 const viewerComposer=document.getElementById('viewerComposer');
-function closeViewer(){ viewerBg.classList.remove('show'); viewerBody.querySelectorAll('video').forEach(v=>v.pause()); viewerBody.innerHTML=''; }
+const downloadScore=document.getElementById('downloadScore');
+const dlLabel=document.getElementById('dlLabel');
+
+// 기기·앱 판별: 아이폰/아이패드, 카카오톡 등 앱 안 브라우저
+const UA=navigator.userAgent;
+const IS_IOS=/iPad|iPhone|iPod/.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const IS_KAKAO=/KAKAOTALK/i.test(UA);
+const IS_INAPP=IS_KAKAO||/NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|BAND\//i.test(UA);
+
+let currentScore=null;   // {p, name, blob}
+let viewToken=0;
+
+function scoreFileName(p){ return (p.title||'악보').replace(/[\\/:*?"<>|]/g,'').trim()+'.pdf'; }
+
+function setDownload(p){
+  if(p && p.file){
+    currentScore={p, name:scoreFileName(p), blob:null};
+    downloadScore.href=BASE_URL+p.file;
+    downloadScore.setAttribute('download',currentScore.name);
+    downloadScore.hidden=false;
+    dlLabel.textContent=IS_IOS?'준비 중…':'악보 받기';
+  }else{
+    currentScore=null;
+    downloadScore.removeAttribute('href');
+    downloadScore.hidden=true;
+  }
+}
+function markReady(){ dlLabel.textContent='악보 받기'; }
+
+function showToast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(showToast._t); showToast._t=setTimeout(()=>t.classList.remove('show'),2600);
+}
+
+// 받아 둔 PDF를 저장: 아이폰은 공유 창(파일에 저장), 그 밖에는 바로 다운로드
+function saveScore(cs){
+  if(!cs.blob){ location.href=BASE_URL+cs.p.file; return; }
+  let file=null;
+  try{ file=new File([cs.blob],cs.name,{type:'application/pdf'}); }catch(e){}
+  if(IS_IOS && file && navigator.canShare && navigator.canShare({files:[file]})){
+    navigator.share({files:[file], title:cs.p.title}).catch(err=>{
+      if(err && err.name==='AbortError') return;   // 사용자가 공유 창을 닫음
+      blobDownload(cs);
+    });
+    return;
+  }
+  blobDownload(cs);
+}
+function blobDownload(cs){
+  const url=URL.createObjectURL(cs.blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=cs.name; a.style.display='none';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),15000);
+}
+
+// 카카오톡 등 앱 안에서 열었을 때 안내
+const inappBg=document.getElementById('inappBg');
+function showInappNotice(cs){
+  document.getElementById('inappOpen').style.display=IS_KAKAO?'':'none';
+  inappBg.classList.add('show');
+  inappBg._cs=cs;
+}
+document.getElementById('inappOpen').addEventListener('click',()=>{
+  const cs=inappBg._cs;
+  const url=location.origin+location.pathname+(cs?'?s='+encodeURIComponent(cs.p.id):'');
+  location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(url);
+});
+document.getElementById('inappTry').addEventListener('click',()=>{
+  inappBg.classList.remove('show');
+  if(inappBg._cs) saveScore(inappBg._cs);
+});
+document.getElementById('inappClose').addEventListener('click',()=>inappBg.classList.remove('show'));
+inappBg.addEventListener('click',e=>{if(e.target===inappBg)inappBg.classList.remove('show');});
+
+downloadScore.addEventListener('click',e=>{
+  const cs=currentScore; if(!cs) return;
+  e.preventDefault();
+  if(IS_INAPP){ showInappNotice(cs); return; }
+  if(!cs.blob){
+    if(IS_IOS){ showToast('악보를 불러오는 중이에요. 잠시 뒤 다시 눌러 주세요.'); return; }
+    location.href=BASE_URL+cs.p.file; return;
+  }
+  saveScore(cs);
+});
+
+function closeViewer(){ viewToken++; setDownload(null); viewerBg.classList.remove('show'); viewerBody.querySelectorAll('video').forEach(v=>v.pause()); viewerBody.innerHTML=''; }
 document.getElementById('closeViewer').addEventListener('click',closeViewer);
 viewerBg.addEventListener('click',e=>{if(e.target===viewerBg)closeViewer();});
 
 function openPractice(p,v){
   if(!v) return;
+  viewToken++;
+  setDownload(null);
   viewerTitle.textContent=p.title+' · '+v.label+' 연습';
   viewerComposer.textContent=p.composer||'';
   viewerBody.innerHTML='';
@@ -251,18 +376,28 @@ function openPractice(p,v){
 }
 
 async function openViewer(p){
+  const token=++viewToken;
   viewerTitle.textContent=p.title;
   viewerComposer.textContent=p.composer||'';
+  setDownload(p);
   viewerBody.innerHTML='<div class="loading-note">불러오는 중...</div>';
   viewerBg.classList.add('show');
   try{
-    const pdf=await pdfjsLib.getDocument(BASE_URL+p.file).promise;
+    // PDF를 한 번 받아서 화면 표시와 저장에 같이 씀 (아이폰 공유 창이 바로 뜨도록 미리 준비)
+    const res=await fetch(BASE_URL+p.file);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const buf=await res.arrayBuffer();
+    if(token!==viewToken) return;
+    if(currentScore && currentScore.p===p){ currentScore.blob=new Blob([buf],{type:'application/pdf'}); markReady(); }
+    const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+    if(token!==viewToken) return;
     const container=document.createElement('div');
     container.className='pdf-pages';
     viewerBody.innerHTML='';
     viewerBody.appendChild(container);
     for(let n=1;n<=pdf.numPages;n++){
       const page=await pdf.getPage(n);
+      if(token!==viewToken) return;
       const vp=page.getViewport({scale:1.6});
       const canvas=document.createElement('canvas');
       canvas.width=vp.width; canvas.height=vp.height;
@@ -270,13 +405,22 @@ async function openViewer(p){
       container.appendChild(canvas);
     }
   }catch(e){
+    if(token!==viewToken) return;
     viewerBody.innerHTML='<div class="loading-note">악보를 불러오지 못했습니다.</div>';
+    if(currentScore && currentScore.p===p) markReady();
   }
 }
 
 renderFeatured();
 renderService();
 render();
+
+// ?s=곡ID 로 들어오면 그 악보를 바로 엶 (카카오톡 → 사파리로 넘어올 때)
+(function(){
+  const sid=new URLSearchParams(location.search).get('s');
+  const p=sid && pieces.find(x=>x.id===sid);
+  if(p && p.file) openViewer(p);
+})();
 </script>
 </body>
 </html>
