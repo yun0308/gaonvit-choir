@@ -285,7 +285,8 @@ const IS_INAPP=IS_KAKAO||/NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|BAND\
 // 악보 PDF 받기: 한 번 받은 악보는 휴대폰에 저장해 두고 다음부터 바로 꺼냄
 const SCORE_CACHE='gaonvit-scores-v1';
 const scoreInflight={};
-function getScoreBuffer(file){
+let prefetchCtl=null;
+function getScoreBuffer(file,signal){
   if(scoreInflight[file]) return scoreInflight[file];
   const url=BASE_URL+file;
   const pr=(async()=>{
@@ -297,7 +298,7 @@ function getScoreBuffer(file){
         if(hit){ refreshIfChanged(cache,url,hit.headers); return await hit.arrayBuffer(); }
       }catch(e){}
     }
-    const res=await fetch(url);
+    const res=await fetch(url,{signal});
     if(!res.ok) throw new Error('HTTP '+res.status);
     if(cache){ try{ await cache.put(url,res.clone()); }catch(e){} }
     return await res.arrayBuffer();
@@ -305,6 +306,30 @@ function getScoreBuffer(file){
   scoreInflight[file]=pr;
   pr.then(()=>{delete scoreInflight[file];},()=>{delete scoreInflight[file];});
   return pr;
+}
+// 휴대폰에 저장된 악보만 꺼냄 (없으면 null)
+async function getCachedScore(file){
+  try{
+    if(!window.caches) return null;
+    const cache=await caches.open(SCORE_CACHE);
+    const url=BASE_URL+file;
+    const hit=await cache.match(url);
+    if(!hit) return null;
+    refreshIfChanged(cache,url,hit.headers);
+    return await hit.arrayBuffer();
+  }catch(e){ return null; }
+}
+// 화면에 띄우며 받은 악보를 휴대폰에 저장 (바뀜 확인용 정보도 같이)
+async function storeScore(file,data){
+  try{
+    if(!window.caches) return;
+    const url=BASE_URL+file;
+    const cache=await caches.open(SCORE_CACHE);
+    const head=await fetch(url,{method:'HEAD'}).catch(()=>null);
+    const hd={'content-type':'application/pdf'};
+    if(head&&head.ok){ ['etag','last-modified'].forEach(k=>{const v=head.headers.get(k); if(v) hd[k]=v;}); }
+    await cache.put(url,new Response(data,{headers:hd}));
+  }catch(e){}
 }
 // 저장해 둔 악보가 사이트에서 바뀌었으면 몰래 새로 받아 둠 (다음에 열 때 반영)
 function refreshIfChanged(cache,url,old){
@@ -328,7 +353,7 @@ function setDownload(p){
     downloadScore.href=BASE_URL+p.file;
     downloadScore.setAttribute('download',currentScore.name);
     downloadScore.hidden=false;
-    dlLabel.textContent=IS_IOS?'준비 중…':'악보 받기';
+    dlLabel.textContent='악보 받기';
   }else{
     currentScore=null;
     downloadScore.removeAttribute('href');
@@ -356,6 +381,11 @@ function saveScore(cs){
     return;
   }
   blobDownload(cs);
+}
+function blobOrLink(cs){
+  const a=document.createElement('a');
+  a.href=BASE_URL+cs.p.file; a.download=cs.name; a.style.display='none';
+  document.body.appendChild(a); a.click(); a.remove();
 }
 function blobDownload(cs){
   const url=URL.createObjectURL(cs.blob);
@@ -389,10 +419,7 @@ downloadScore.addEventListener('click',e=>{
   const cs=currentScore; if(!cs) return;
   e.preventDefault();
   if(IS_INAPP){ showInappNotice(cs); return; }
-  if(!cs.blob){
-    if(IS_IOS){ showToast('악보를 불러오는 중이에요. 잠시 뒤 다시 눌러 주세요.'); return; }
-    location.href=BASE_URL+cs.p.file; return;
-  }
+  if(!cs.blob){ blobOrLink(cs); return; }
   saveScore(cs);
 });
 
@@ -436,12 +463,22 @@ async function openViewer(p){
   viewerBody.innerHTML='<div class="loading-note">불러오는 중...</div>';
   viewerBg.classList.add('show');
   pushLayer('viewer');
+  // 미리 받기가 아직 진행 중이면 멈춤 (지금 여는 악보가 인터넷을 다 쓰도록)
+  if(prefetchCtl){ prefetchCtl.abort(); prefetchCtl=null; }
   try{
-    // PDF를 한 번 받아서 화면 표시와 저장에 같이 씀 (아이폰 공유 창이 바로 뜨도록 미리 준비)
-    const buf=await getScoreBuffer(p.file);
+    const setBlob=data=>{ if(currentScore && currentScore.p===p && !currentScore.blob) currentScore.blob=new Blob([data],{type:'application/pdf'}); };
+    let pdf;
+    const cached=await getCachedScore(p.file);
     if(token!==viewToken) return;
-    if(currentScore && currentScore.p===p){ currentScore.blob=new Blob([buf],{type:'application/pdf'}); markReady(); }
-    const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf.slice(0))}).promise;
+    if(cached){
+      // 한 번 본 악보: 휴대폰에 저장된 것으로 바로 표시
+      setBlob(cached);
+      pdf=await pdfjsLib.getDocument({data:new Uint8Array(cached)}).promise;
+    }else{
+      // 처음 보는 악보: 예전처럼 나눠 받으며 첫 페이지부터 바로 표시, 저장용 파일은 뒤에서 마저 받음
+      pdf=await pdfjsLib.getDocument({url:BASE_URL+p.file}).promise;
+      pdf.getData().then(data=>{ setBlob(data); storeScore(p.file,data.slice(0)); }).catch(()=>{});
+    }
     if(token!==viewToken) return;
     const container=document.createElement('div');
     container.className='pdf-pages';
@@ -459,7 +496,6 @@ async function openViewer(p){
   }catch(e){
     if(token!==viewToken) return;
     viewerBody.innerHTML='<div class="loading-note">악보를 불러오지 못했습니다.</div>';
-    if(currentScore && currentScore.p===p) markReady();
   }
 }
 
@@ -470,7 +506,14 @@ render();
 // 이번 주 곡 악보는 사이트를 열자마자 미리 받아 둠
 (function(){
   const fp=pieces.find(x=>x.id===FEATURED_ID);
-  if(fp && fp.file) setTimeout(()=>getScoreBuffer(fp.file).catch(()=>{}),400);
+  if(!fp || !fp.file || !window.AbortController) return;
+  setTimeout(async()=>{
+    if(viewerBg.classList.contains('show')) return;          // 이미 악보를 열었으면 안 함
+    if(await getCachedScore(fp.file)) return;                  // 이미 저장돼 있으면 안 함
+    prefetchCtl=new AbortController();
+    const ctl=prefetchCtl;
+    getScoreBuffer(fp.file,ctl.signal).catch(()=>{}).then(()=>{ if(prefetchCtl===ctl) prefetchCtl=null; });
+  },800);
 })();
 
 // ?s=곡ID 로 들어오면 그 악보를 바로 엶 (카카오톡 → 기본 브라우저로 넘어올 때)
