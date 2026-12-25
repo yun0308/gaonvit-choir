@@ -87,12 +87,11 @@
 
   .inapp-bg{ position:fixed; inset:0; background:rgba(20,18,15,0.6); display:none; align-items:center; justify-content:center; z-index:80; padding:24px; }
   .inapp-bg.show{ display:flex; }
-  .inapp-box{ background:var(--bg); color:var(--ink); border-radius:6px; padding:24px 22px 18px; max-width:340px; width:100%; text-align:center; }
+  .inapp-box{ background:var(--bg); color:var(--ink); border-radius:6px; padding:20px 20px 12px; max-width:340px; width:100%; text-align:center; }
   .inapp-box h4{ font-size:16px; font-weight:700; margin-bottom:10px; }
   .inapp-box p{ font-size:13.5px; line-height:1.65; color:var(--ink-soft); }
-  .inapp-box .inapp-hint{ margin-top:10px; font-size:12px; color:var(--ink-faint); }
   .inapp-box p b{ color:var(--ink); font-weight:600; }
-  .inapp-actions{ display:flex; flex-direction:column; gap:8px; margin-top:18px; }
+  .inapp-actions{ display:flex; flex-direction:column; gap:8px; }
   .inapp-actions button{ font-family:inherit; font-size:14px; font-weight:600; padding:12px; border-radius:4px; border:1px solid var(--line); background:transparent; color:var(--ink); cursor:pointer; }
   .inapp-actions button.primary{ background:var(--clay-solid); border-color:var(--clay-solid); color:#fff; }
   .inapp-actions button.plain{ border:none; color:var(--ink-soft); font-weight:500; padding:8px; }
@@ -170,9 +169,6 @@
 
 <div class="inapp-bg" id="inappBg">
   <div class="inapp-box">
-    <h4>기본 브라우저에서 받아 주세요</h4>
-    <p>카카오톡 같은 앱 안에서는 악보를 저장할 수 없어요.<br>아래 버튼을 누르면 휴대폰의 기본 브라우저에서 이 악보가 바로 열려요.</p>
-    <p class="inapp-hint">버튼이 안 되면 화면의 <b>⋯ 메뉴</b>에서 <b>'다른 브라우저로 열기'</b>를 눌러 주세요.</p>
     <div class="inapp-actions">
       <button class="primary" id="inappOpen">기본 브라우저로 열기</button>
       <button class="plain" id="inappClose">닫기</button>
@@ -418,7 +414,7 @@ inappBg.addEventListener('click',e=>{if(e.target===inappBg)closeInappByUser();})
 downloadScore.addEventListener('click',e=>{
   const cs=currentScore; if(!cs) return;
   e.preventDefault();
-  if(IS_INAPP){ showInappNotice(cs); return; }
+  if(IS_INAPP && (IS_KAKAO||IS_ANDROID)){ showInappNotice(cs); return; }
   if(!cs.blob){ blobOrLink(cs); return; }
   saveScore(cs);
 });
